@@ -378,7 +378,7 @@
       });
       if (rows) h += '<div class="group-h" id="set-' + g[0] + '">' + (ANAME[g[0]] || "Desk") + '</div><div class="list">' + rows + "</div>";
     });
-    if (S) h += '<p class="note" style="margin:6px 16px 0">Settings are read-only on this plan. In Telegram: set {key} {value}.</p>';
+    if (S) h += '<p class="note" style="margin:6px 16px 0">Settings are read-only here: change them in Telegram with set {key} {value}, e.g. set stop to -8%.</p>';
     var tg = a.notifier === "telegram";
     h += '<div class="group-h">Notifications</div><div class="list"><div class="lrow"><span class="lt"><div class="t1">Telegram</div><div class="t2">' + (tg ? "Connected" : "Not connected") + "</div></span>" +
       '<span class="dotc" style="background:' + (tg ? "var(--green)" : "var(--ter)") + '"></span></div>' +
