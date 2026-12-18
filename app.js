@@ -302,10 +302,11 @@
     var bal = st.balance;
     var nightNet = nightStart != null ? bal - nightStart : null;
     var allNet = firstStart ? bal - firstStart : null;
-    var closed = closedTrades();
+    var stClosed = Array.isArray(st.closedTrades) ? st.closedTrades : null;
+    var closed = stClosed ? stClosed.map(function (c) { return { pnl: c.pnlUsd || 0 }; }) : closedTrades();
     var realized = closed.reduce(function (a, c) { return a + c.pnl; }, 0);
     var wins = closed.filter(function (c) { return c.pnl > 0; }).length, losses = closed.filter(function (c) { return c.pnl < 0; }).length;
-    var complete = ACT.next === null || (D.activity && !D.activity.nextBefore && ACT.next === undefined);
+    var complete = !!stClosed || ACT.next === null || (D.activity && !D.activity.nextBefore && ACT.next === undefined);
     var openList = Array.isArray(st.openTrades) ? st.openTrades : null;
     var unreal = openList ? openList.reduce(function (a, o) { return a + (o.pnlUsd || 0); }, 0) : (complete && allNet != null ? allNet - realized : null);
     var nightPct = nightStart ? nightNet / nightStart * 100 : st.todayPct;
