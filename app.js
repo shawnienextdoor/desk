@@ -204,7 +204,7 @@
   /* ---------- screens ---------- */
   var root = $("#app"), chart = null, range = (function () { try { return localStorage.getItem(LS_RANGE) || "LIVE"; } catch (e) { return "LIVE"; } })();
   function screen(id) { var s = $("#s-" + id); Array.prototype.forEach.call(root.querySelectorAll(".screen"), function (x) { x.classList.toggle("on", x === s); }); return s; }
-  function paperBadge() { var m = (D.state && D.state.mode) || (D.account && D.account.mode); return m === "LIVE" ? "" : (m ? '<span class="pill paper">PAPER</span>' : ""); }
+  function paperBadge() { var m = (D.state && D.state.mode) || (D.account && D.account.mode); return m === "LIVE" ? '<span class="pill live">LIVE</span>' : (m ? '<span class="pill paper">PAPER</span>' : ""); }
   function unread() {
     var p = D.pushes && D.pushes.pushes; if (!p || !p.length) return false;
     var seen = ""; try { seen = localStorage.getItem(LS_SEEN) || ""; } catch (e) {}
@@ -311,12 +311,19 @@
     var unreal = openList ? openList.reduce(function (a, o) { return a + (o.pnlUsd || 0); }, 0) : (complete && allNet != null ? allNet - realized : null);
     var nightPct = nightStart ? nightNet / nightStart * 100 : st.todayPct;
     var allPct = firstStart ? allNet / firstStart * 100 : null;
-    var hero = nightNet == null ? "" :
-      '<div class="pnl-hero"><span class="pnl-big num ' + pnlCls(nightNet) + '">' + esc(signedMoney(nightNet)) + '</span>' +
-      '<span class="pnl-pct num ' + pnlCls(nightNet) + '">' + esc(pct(nightPct)) + '</span>' +
-      '<span class="pnl-lbl">' + (nightNet < -0.004 ? "Net loss" : nightNet > 0.004 ? "Net profit" : "Net") + ' tonight</span></div>' +
-      '<div class="pnl-sub num"><span>Started tonight at ' + esc(money(nightStart)) + '</span>' +
-      (allNet != null && firstStart !== nightStart ? '<span>All-time <span class="' + pnlCls(allNet) + '">' + esc(signedMoney(allNet)) + ' (' + esc(pct(allPct)) + ')</span> from ' + esc(money(firstStart)) + '</span>' : "") + "</div>";
+    var isLive = st.mode === "LIVE";
+    var liveNet = isLive ? (st.liveNetUsd != null ? st.liveNetUsd : ((realized || 0) + (unreal || 0))) : nightNet;
+    var livePct = isLive ? (st.todayPct != null ? st.todayPct : 0) : nightPct;
+    var liveSub = isLive
+      ? '<div class="pnl-sub num"><span>' + (st.solBalance != null ? esc(st.solBalance.toFixed(4)) + " SOL cash" : "Live burner wallet") +
+        (st.liveTotalSol != null ? " · " + esc(st.liveTotalSol.toFixed(4)) + " SOL total" : "") +
+        (st.walletShort ? " · " + esc(st.walletShort) : "") + "</span></div>"
+      : '<div class="pnl-sub num"><span>Started tonight at ' + esc(money(nightStart)) + '</span>' +
+        (allNet != null && firstStart !== nightStart ? '<span>All-time <span class="' + pnlCls(allNet) + '">' + esc(signedMoney(allNet)) + ' (' + esc(pct(allPct)) + ')</span> from ' + esc(money(firstStart)) + '</span>' : "") + "</div>";
+    var hero = (isLive ? liveNet == null : nightNet == null) ? "" :
+      '<div class="pnl-hero"><span class="pnl-big num ' + pnlCls(liveNet) + '">' + esc(signedMoney(liveNet)) + '</span>' +
+      '<span class="pnl-pct num ' + pnlCls(liveNet) + '">' + esc(pct(livePct)) + '</span>' +
+      '<span class="pnl-lbl">' + (isLive ? "Live P&amp;L" : (liveNet < -0.004 ? "Net loss" : liveNet > 0.004 ? "Net profit" : "Net") + " tonight") + '</span></div>' + liveSub;
     var strip = '<div class="pnl-strip">' +
       '<div class="pnl-cell"><div class="k">Realized</div><div class="v num ' + pnlCls(realized) + '">' + (closed.length || complete ? esc(signedMoney(realized)) : "n/a") + '</div><div class="s">' + closed.length + " closed</div></div>" +
       '<div class="pnl-cell"><div class="k">Open trades</div><div class="v num ' + pnlCls(unreal) + '">' + (unreal == null ? "…" : esc(signedMoney(unreal))) + '</div><div class="s">' + esc(st.openPositions == null ? "" : st.openPositions + " open") + "</div></div>" +
