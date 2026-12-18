@@ -222,6 +222,85 @@
     return renderHome();
   }
 
+  /* ---------- GB-8: profits & losses on Home (real numbers only) ---------- */
+  var ACT = { rows: [], next: undefined, loading: false };
+  function signedMoney(v) { if (v == null || isNaN(v)) return "n/a"; var s = Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); return (v < -0.004 ? "-$" : v > 0.004 ? "+$" : "$") + s; }
+  function pnlCls(v) { return v == null || isNaN(v) ? "sec" : v < -0.004 ? "red" : v > 0.004 ? "green" : "sec"; }
+  function allActivityRows() {
+    var rows = (D.activity && D.activity.rows) || [];
+    return rows.concat(D.more || [], ACT.rows);
+  }
+  function loadOlderActivity() {   // closed trades older than the first activity page (for realized P&L / wins / losses)
+    if (ACT.loading || !D.activity) return;
+    var nb = ACT.next === undefined ? (D.nextBefore === undefined ? D.activity.nextBefore : D.nextBefore) : ACT.next;
+    if (!nb) { ACT.next = null; return; }
+    ACT.loading = true;
+    get("activity/" + nb + ".json").then(function (v) {
+      ACT.rows = ACT.rows.concat(v.rows || []); ACT.next = v.nextBefore || null; ACT.loading = false; render();
+      if (ACT.next) loadOlderActivity();
+    }, function () { ACT.loading = false; });
+  }
+  function closedTrades() {
+    var seen = {}, out = [];
+    allActivityRows().forEach(function (r) {
+      if ((r.kind !== "sold" && r.kind !== "stopped") || seen[r.id]) return;
+      var m = /([+-]?)\$([\d,]+(?:\.\d+)?)/.exec(String(r.value || "")); if (!m) return;
+      seen[r.id] = 1;
+      var v = parseFloat(m[2].replace(/,/g, "")); if (m[1] === "-") v = -v;
+      out.push({ id: r.id, ts: r.ts, kind: r.kind, mint: r.mint, name: String(r.title || "").replace(/^(Sold|Stopped)\s+/, ""), pnl: v, url: r.coin_url });
+    });
+    out.sort(function (a, b) { return tms(b.ts) - tms(a.ts); });
+    return out;
+  }
+  function etShort(ts) {
+    var d = new Date(tms(ts)); if (isNaN(d)) return "";
+    var today = new Date().toLocaleDateString("en-US", { timeZone: "America/New_York" }) === d.toLocaleDateString("en-US", { timeZone: "America/New_York" });
+    var tm = d.toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
+    return today ? tm : d.toLocaleDateString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" }) + ", " + tm;
+  }
+  function pnlSummaryHTML(st) {
+    var ch = D.chart, nightStart = ch && ch.startValue != null ? ch.startValue : null;
+    var allPts = ch && ch.ranges && ch.ranges.ALL && ch.ranges.ALL.points || [];
+    var firstStart = allPts.length ? allPts[0].value : null;
+    var bal = st.balance;
+    var nightNet = nightStart != null ? bal - nightStart : null;
+    var allNet = firstStart ? bal - firstStart : null;
+    var closed = closedTrades();
+    var realized = closed.reduce(function (a, c) { return a + c.pnl; }, 0);
+    var wins = closed.filter(function (c) { return c.pnl > 0; }).length, losses = closed.filter(function (c) { return c.pnl < 0; }).length;
+    var complete = ACT.next === null || (D.activity && !D.activity.nextBefore && ACT.next === undefined);
+    var unreal = complete && allNet != null ? allNet - realized : null;
+    var nightPct = nightStart ? nightNet / nightStart * 100 : st.todayPct;
+    var allPct = firstStart ? allNet / firstStart * 100 : null;
+    var hero = nightNet == null ? "" :
+      '<div class="pnl-hero"><span class="pnl-big num ' + pnlCls(nightNet) + '">' + esc(signedMoney(nightNet)) + '</span>' +
+      '<span class="pnl-pct num ' + pnlCls(nightNet) + '">' + esc(pct(nightPct)) + '</span>' +
+      '<span class="pnl-lbl">' + (nightNet < -0.004 ? "Net loss" : nightNet > 0.004 ? "Net profit" : "Net") + ' tonight</span></div>' +
+      '<div class="pnl-sub num"><span>Started tonight at ' + esc(money(nightStart)) + '</span>' +
+      (allNet != null && firstStart !== nightStart ? '<span>All-time <span class="' + pnlCls(allNet) + '">' + esc(signedMoney(allNet)) + ' (' + esc(pct(allPct)) + ')</span> from ' + esc(money(firstStart)) + '</span>' : "") + "</div>";
+    var strip = '<div class="pnl-strip">' +
+      '<div class="pnl-cell"><div class="k">Realized</div><div class="v num ' + pnlCls(realized) + '">' + (closed.length || complete ? esc(signedMoney(realized)) : "n/a") + '</div><div class="s">' + closed.length + " closed</div></div>" +
+      '<div class="pnl-cell"><div class="k">Open trades</div><div class="v num ' + pnlCls(unreal) + '">' + (unreal == null ? "…" : esc(signedMoney(unreal))) + '</div><div class="s">' + esc(st.openPositions == null ? "" : st.openPositions + " open") + "</div></div>" +
+      '<div class="pnl-cell"><div class="k">Wins / Losses</div><div class="v num"><span class="green">' + wins + '</span><span class="ter"> / </span><span class="red">' + losses + '</span></div><div class="s">closed trades</div></div>' +
+      "</div>";
+    var list = closed.length ? '<div class="list pnl-list">' + closed.slice(0, 6).map(function (c) {
+      var inner = '<span class="kicon ' + (c.pnl >= 0 ? "win" : "loss") + '">' + (c.pnl >= 0 ? "↗" : "↘") + "</span>" +
+        '<span class="lt"><div class="t1">' + esc(c.name || "?") + '</div><div class="t2">' + (c.kind === "stopped" ? "Stopped" : "Sold") + " · " + esc(etShort(c.ts)) + " ET</div></span>" +
+        '<span class="rv num ' + pnlCls(c.pnl) + '">' + esc(signedMoney(c.pnl)) + "</span>";
+      return '<button class="lrow" data-open="coin" data-mint="' + esc(c.mint) + '">' + inner + "</button>";
+    }).join("") + "</div>" : '<div class="list"><div class="empty">No closed trades yet</div></div>';
+    return { hero: hero, strip: strip, list: list, nightNet: nightNet };
+  }
+  function bindScrub(cv) {
+    if (!cv || cv._scrub) return; cv._scrub = true;
+    var active = false;
+    function move(e) { if (chart) chart.setScrub(e.clientX); }
+    cv.addEventListener("pointerdown", function (e) { active = true; try { cv.setPointerCapture(e.pointerId); } catch (x) {} move(e); });
+    cv.addEventListener("pointermove", function (e) { if (active || e.pointerType === "mouse") move(e); });
+    function end() { active = false; if (chart) chart.clearScrub(); }
+    cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end); cv.addEventListener("pointerleave", end);
+  }
+
   /* Home */
   function homeNav() {
     return '<div class="navbar"><button class="tap" data-act="account" aria-label="Account"><span class="avatar">S</span></button>' +
@@ -243,10 +322,14 @@
     }
     if (!s._built) {
       s.innerHTML = '<div id="h-nav"></div><div id="h-err"></div>' +
-        '<div class="balance-wrap"><div class="balance-row"><div class="balance num" id="h-bal"></div><span id="h-badge"></span></div>' +
-        '<div class="today num" id="h-today"></div></div>' +
+        '<div class="balance-wrap"><div class="balance-row"><div class="bal-lbl">Balance</div><span id="h-badge"></span></div>' +
+        '<div class="balance-row"><div class="balance num" id="h-bal"></div></div>' +
+        '<div id="h-pnl"></div></div>' +
+        '<div class="chartcard"><div class="chart-h"><span class="chart-t" id="h-chart-t">Balance</span><span class="chart-legend"><i class="lg-base"></i>Start <i class="lg-buy"></i>Buy <i class="lg-win"></i>Profit <i class="lg-loss"></i>Loss</span></div>' +
         '<div class="chartbox"><canvas id="h-chart"></canvas><div class="chart-empty hidden" id="h-empty">Waiting for the first trade</div></div>' +
-        '<div class="ranges" id="h-ranges">' + RANGES.map(function (r) { return '<button data-range="' + r + '">' + r + "</button>"; }).join("") + "</div>" +
+        '<div class="ranges" id="h-ranges">' + RANGES.map(function (r) { return '<button data-range="' + r + '">' + r + "</button>"; }).join("") + "</div></div>" +
+        '<div id="h-strip"></div>' +
+        '<div class="section-h"><h2>Closed trades</h2><button class="tap link" data-act="activity">See all</button></div><div id="h-closed"></div>' +
         '<div class="section-h"><h2 id="h-agents-h">Agents</h2></div><div class="carousel" id="h-cards">' +
         AGENTS.map(function (a) { return '<div class="acard" id="card-' + a + '" data-card="' + a + '"></div>'; }).join("") + "</div>" +
         '<div class="section-h"><h2>Activity</h2><button class="tap link" data-act="activity">See all</button></div><div id="h-act"></div>';
@@ -256,11 +339,22 @@
     $("#h-nav").innerHTML = homeNav(); $("#h-err").innerHTML = errRow();
     odo($("#h-bal"), money(st.balance));
     $("#h-badge").innerHTML = paperBadge();
-    $("#h-today").innerHTML = '<span class="' + ((st.todayPct || 0) >= 0 ? "green" : "red") + '">' + esc(pct(st.todayPct)) + '</span> <span class="sec">today</span> &nbsp;<span class="pill mult num">' + esc((st.multiplier == null ? "n/a" : st.multiplier.toFixed(2)) + "×") + "</span>";
+    loadOlderActivity();
+    var PS = pnlSummaryHTML(st);
+    $("#h-pnl").innerHTML = PS.hero || ('<div class="today num" id="h-today"><span class="' + ((st.todayPct || 0) >= 0 ? "green" : "red") + '">' + esc(pct(st.todayPct)) + '</span> <span class="sec">today</span></div>');
+    $("#h-strip").innerHTML = PS.strip;
+    $("#h-closed").innerHTML = PS.list;
+    var RT = { LIVE: "Tonight", "1H": "Last hour", "4H": "Last 4 hours", "1D": "Last 24 hours", "1W": "Last 7 days", ALL: "All time" };
+    $("#h-chart-t").textContent = RT[range] || "Balance";
+    bindScrub($("#h-chart"));
     Array.prototype.forEach.call(document.querySelectorAll("#h-ranges button"), function (b) { b.classList.toggle("on", b.getAttribute("data-range") === range); });
     var R = D.chart && D.chart.ranges && D.chart.ranges[range];
     var marks = (R && R.marks) || [];
-    if (D.chart) chart.set((R && R.points) || [], D.chart.startValue, marks);
+    if (D.chart) {
+      var base = D.chart.startValue;
+      if ((range === "ALL" || range === "1D" || range === "1W") && D.chart.ranges.ALL && (D.chart.ranges.ALL.points || []).length) base = D.chart.ranges.ALL.points[0].value;
+      chart.set((R && R.points) || [], base, marks);
+    }
     $("#h-empty").classList.toggle("hidden", !!(D.chart && (D.chart.ranges.ALL.marks || []).length));
     var running = AGENTS.filter(function (a) { return st.agents[a] && !st.agents[a].paused; }).length;
     $("#h-agents-h").textContent = "Agents · " + running + " running";
