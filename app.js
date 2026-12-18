@@ -66,7 +66,7 @@
   /* ---------- data + polling ---------- */
   var D = { state: null, chart: null, activity: null, coins: null, pushes: null, account: null, settings: null, decisions: {}, coin: {}, audit: {}, more: [], nextBefore: undefined };
   var NET = { offline: false, retryAt: 0, lastGood: null, timer: null, inflight: false };
-  function pollS() { return (D.state && D.state.pollS) || 15; }
+  function pollS() { return (D.state && D.state.pollS) || 5; }
   function get(name) {
     var url = BASE + encodeURIComponent(dp()) + "/" + name + "?cb=" + Date.now();
     return fetch(url, { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" }).then(function (r) {
@@ -92,7 +92,7 @@
         if (k.indexOf("audit:") === 0) { D.audit[k.slice(6)] = v || (e && e.missing ? { missing: true } : D.audit[k.slice(6)]); return; }
         if (v) { D[k] = v; if (k === "state") stateOk = true; }   // keep the last good numbers on screen
       });
-      var stale = D.state && (Date.now() - tms(D.state.generatedAt)) > Math.max(60, pollS() * 4) * 1000;
+      var stale = D.state && (Date.now() - tms(D.state.generatedAt)) > Math.max(30, pollS() * 5) * 1000;
       NET.offline = !stateOk || !!stale;
       if (D.state) NET.lastGood = D.state.generatedAt;
       NET.retryAt = Date.now() + pollS() * 1000;
