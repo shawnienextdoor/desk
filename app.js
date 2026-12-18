@@ -258,6 +258,43 @@
     var tm = d.toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
     return today ? tm : d.toLocaleDateString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" }) + ", " + tm;
   }
+  function exitLabel(reason, kind) {
+    if (!reason) return kind === "stopped" ? "Stopped" : "Sold";
+    var r = String(reason);
+    if (r === "stop") return "Stopped";
+    if (r === "trail") return "Trailed out";
+    if (r === "timeout") return "Timeout";
+    return r.charAt(0).toUpperCase() + r.slice(1);
+  }
+  function copyBadge(lbl) {
+    return lbl ? '<span class="badge-copy">Copy · ' + esc(lbl) + "</span>" : "";
+  }
+  function momBadge(mom, score) {
+    if (!mom) return "";
+    var m = String(mom).toLowerCase();
+    var cls = m === "gaining" ? "mom-gaining" : m === "fading" ? "mom-fading" : "mom-steady";
+    var txt = m.charAt(0).toUpperCase() + m.slice(1) + (score != null ? " " + score : "");
+    return '<span class="badge-mom ' + cls + '">' + esc(txt) + "</span>";
+  }
+  function openTradesHTML(st) {
+    var opens = Array.isArray(st.openTrades) ? st.openTrades : [];
+    if (!opens.length) return '<div class="list"><div class="empty">No open positions right now</div></div>';
+    return '<div class="list pnl-list">' + opens.map(function (o) {
+      var pnl = o.pnlUsd, pp = o.pnlPct;
+      var iconCls = pnl == null ? "open" : (pnl >= 0 ? "win" : "loss");
+      var iconTxt = pnl == null ? "●" : (pnl >= 0 ? "↗" : "↘");
+      var bought = o.openedAt ? "Bought " + etShort(o.openedAt) + " ET" : "";
+      var sz = o.sizeUsd != null ? money(o.sizeUsd) : "";
+      var meta = [bought, sz].filter(Boolean).join(" · ");
+      var th = o.thesis ? '<div class="pos-thesis">' + esc(o.thesis) + "</div>" : "";
+      var rv = '<span class="rv-col num"><span class="rv ' + pnlCls(pnl) + '">' + (pnl == null ? "—" : esc(signedMoney(pnl))) + "</span>" +
+        (pp != null ? '<span class="rv-sub ' + pnlCls(pp) + '">' + esc(pct(pp)) + "</span>" : "") + "</span>";
+      return '<button class="lrow pos-row" data-open="coin" data-mint="' + esc(o.mint) + '">' +
+        '<span class="kicon ' + iconCls + '">' + iconTxt + "</span>" +
+        '<span class="lt"><div class="t1"><span>' + esc(o.name || o.symbol || "?") + "</span>" + copyBadge(o.copyLabel) + momBadge(o.momentum) + "</div>" +
+        (meta ? '<div class="pos-meta num">' + esc(meta) + "</div>" : "") + th + "</span>" + rv + "</button>";
+    }).join("") + "</div>";
+  }
   function pnlSummaryHTML(st) {
     var ch = D.chart, nightStart = ch && ch.startValue != null ? ch.startValue : null;
     var allPts = ch && ch.ranges && ch.ranges.ALL && ch.ranges.ALL.points || [];
@@ -269,7 +306,8 @@
     var realized = closed.reduce(function (a, c) { return a + c.pnl; }, 0);
     var wins = closed.filter(function (c) { return c.pnl > 0; }).length, losses = closed.filter(function (c) { return c.pnl < 0; }).length;
     var complete = ACT.next === null || (D.activity && !D.activity.nextBefore && ACT.next === undefined);
-    var unreal = complete && allNet != null ? allNet - realized : null;
+    var openList = Array.isArray(st.openTrades) ? st.openTrades : null;
+    var unreal = openList ? openList.reduce(function (a, o) { return a + (o.pnlUsd || 0); }, 0) : (complete && allNet != null ? allNet - realized : null);
     var nightPct = nightStart ? nightNet / nightStart * 100 : st.todayPct;
     var allPct = firstStart ? allNet / firstStart * 100 : null;
     var hero = nightNet == null ? "" :
@@ -283,13 +321,31 @@
       '<div class="pnl-cell"><div class="k">Open trades</div><div class="v num ' + pnlCls(unreal) + '">' + (unreal == null ? "…" : esc(signedMoney(unreal))) + '</div><div class="s">' + esc(st.openPositions == null ? "" : st.openPositions + " open") + "</div></div>" +
       '<div class="pnl-cell"><div class="k">Wins / Losses</div><div class="v num"><span class="green">' + wins + '</span><span class="ter"> / </span><span class="red">' + losses + '</span></div><div class="s">closed trades</div></div>' +
       "</div>";
-    var list = closed.length ? '<div class="list pnl-list">' + closed.slice(0, 6).map(function (c) {
-      var inner = '<span class="kicon ' + (c.pnl >= 0 ? "win" : "loss") + '">' + (c.pnl >= 0 ? "↗" : "↘") + "</span>" +
-        '<span class="lt"><div class="t1">' + esc(c.name || "?") + '</div><div class="t2">' + (c.kind === "stopped" ? "Stopped" : "Sold") + " · " + esc(etShort(c.ts)) + " ET</div></span>" +
-        '<span class="rv num ' + pnlCls(c.pnl) + '">' + esc(signedMoney(c.pnl)) + "</span>";
-      return '<button class="lrow" data-open="coin" data-mint="' + esc(c.mint) + '">' + inner + "</button>";
-    }).join("") + "</div>" : '<div class="list"><div class="empty">No closed trades yet</div></div>';
-    return { hero: hero, strip: strip, list: list, nightNet: nightNet };
+    var cRows = Array.isArray(st.closedTrades) && st.closedTrades.length ? st.closedTrades : null;
+    var list;
+    if (cRows) {
+      list = '<div class="list pnl-list">' + cRows.slice(0, 10).map(function (c) {
+        var pnl = c.pnlUsd != null ? c.pnlUsd : 0;
+        var times = (c.openedAt ? "Bought " + etShort(c.openedAt) : "") + (c.openedAt && c.closedAt ? " · " : "") + (c.closedAt ? "Sold " + etShort(c.closedAt) : "");
+        if (times) times += " ET";
+        var sub = exitLabel(c.exitReason, pnl < 0 ? "stopped" : "sold");
+        var rv = '<span class="rv-col num"><span class="rv ' + pnlCls(pnl) + '">' + esc(signedMoney(pnl)) + "</span>" +
+          (c.pnlPct != null ? '<span class="rv-sub ' + pnlCls(c.pnlPct) + '">' + esc(pct(c.pnlPct)) + "</span>" : "") + "</span>";
+        var inner = '<span class="kicon ' + (pnl >= 0 ? "win" : "loss") + '">' + (pnl >= 0 ? "↗" : "↘") + "</span>" +
+          '<span class="lt"><div class="t1"><span>' + esc(c.name || c.symbol || "?") + "</span>" + copyBadge(c.copyLabel) + "</div>" +
+          (times ? '<div class="pos-meta num">' + esc(times) + "</div>" : "") +
+          '<div class="pos-thesis">' + esc(sub + (c.thesis ? " · " + c.thesis : "")) + "</div></span>" + rv;
+        return '<button class="lrow pos-row" data-open="coin" data-mint="' + esc(c.mint) + '">' + inner + "</button>";
+      }).join("") + "</div>";
+    } else {
+      list = closed.length ? '<div class="list pnl-list">' + closed.slice(0, 6).map(function (c) {
+        var inner = '<span class="kicon ' + (c.pnl >= 0 ? "win" : "loss") + '">' + (c.pnl >= 0 ? "↗" : "↘") + "</span>" +
+          '<span class="lt"><div class="t1">' + esc(c.name || "?") + '</div><div class="t2">' + (c.kind === "stopped" ? "Stopped" : "Sold") + " · " + esc(etShort(c.ts)) + " ET</div></span>" +
+          '<span class="rv num ' + pnlCls(c.pnl) + '">' + esc(signedMoney(c.pnl)) + "</span>";
+        return '<button class="lrow" data-open="coin" data-mint="' + esc(c.mint) + '">' + inner + "</button>";
+      }).join("") + "</div>" : '<div class="list"><div class="empty">No closed trades yet</div></div>';
+    }
+    return { hero: hero, strip: strip, openList: openTradesHTML(st), list: list, nightNet: nightNet };
   }
   function bindScrub(cv) {
     if (!cv || cv._scrub) return; cv._scrub = true;
@@ -329,6 +385,7 @@
         '<div class="chartbox"><canvas id="h-chart"></canvas><div class="chart-empty hidden" id="h-empty">Waiting for the first trade</div></div>' +
         '<div class="ranges" id="h-ranges">' + RANGES.map(function (r) { return '<button data-range="' + r + '">' + r + "</button>"; }).join("") + "</div></div>" +
         '<div id="h-strip"></div>' +
+        '<div class="section-h"><h2 id="h-open-h">Open positions</h2></div><div id="h-open"></div>' +
         '<div class="section-h"><h2>Closed trades</h2><button class="tap link" data-act="activity">See all</button></div><div id="h-closed"></div>' +
         '<div class="section-h"><h2 id="h-agents-h">Agents</h2></div><div class="carousel" id="h-cards">' +
         AGENTS.map(function (a) { return '<div class="acard" id="card-' + a + '" data-card="' + a + '"></div>'; }).join("") + "</div>" +
@@ -343,6 +400,9 @@
     var PS = pnlSummaryHTML(st);
     $("#h-pnl").innerHTML = PS.hero || ('<div class="today num" id="h-today"><span class="' + ((st.todayPct || 0) >= 0 ? "green" : "red") + '">' + esc(pct(st.todayPct)) + '</span> <span class="sec">today</span></div>');
     $("#h-strip").innerHTML = PS.strip;
+    var openCount = Array.isArray(st.openTrades) ? st.openTrades.length : (st.openPositions || 0);
+    $("#h-open-h").textContent = openCount ? "Open positions · " + openCount : "Open positions";
+    $("#h-open").innerHTML = PS.openList;
     $("#h-closed").innerHTML = PS.list;
     var RT = { LIVE: "Tonight", "1H": "Last hour", "4H": "Last 4 hours", "1D": "Last 24 hours", "1W": "Last 7 days", ALL: "All time" };
     $("#h-chart-t").textContent = RT[range] || "Balance";
@@ -516,14 +576,23 @@
     var st = c.stats || {};
     h += '<div class="stats"><div><div class="k">Market cap</div><div class="v num">' + esc(compact(st.marketCap)) + '</div></div><div><div class="k">Liquidity</div><div class="v num">' + esc(compact(st.liquidityUsd)) + "</div></div>" +
       '<div><div class="k">24h volume</div><div class="v num">' + esc(compact(st.volumeH24)) + '</div></div><div><div class="k">Holders</div><div class="v num">' + esc(c.holders == null || c.holders === "" ? "n/a" : (typeof c.holders === "number" ? c.holders.toLocaleString("en-US") : c.holders)) + "</div></div></div>";
+    if (c.thesis || c.momentum) {
+      h += '<div class="thesiscard"><div class="th-top"><span class="th-lbl">Thesis &amp; Momentum</span>' + momBadge(c.momentum, c.momentumScore) + "</div>" +
+        (c.thesis ? '<div class="th-body">' + esc(c.thesis) + "</div>" : "") +
+        (c.momentumReason ? '<div class="th-reason num">' + esc(c.momentumReason) + "</div>" : "") + "</div>";
+    }
     if (p) {
-      h += '<div class="poscard"><div class="ph num">Your position · ' + esc(money(p.sizeUsd)) + ' in · <span style="color:var(--green)">Executor</span></div>';
+      var who = p.copyLabel ? copyBadge(p.copyLabel) : '<span style="color:var(--green)">Executor</span>';
+      var tLine = (p.openedAt ? "Bought " + etShort(p.openedAt) : "") + (!open && p.openedAt && p.closedAt ? " · " : "") + (!open && p.closedAt ? "Sold " + etShort(p.closedAt) : "");
+      if (tLine) tLine += " ET";
+      h += '<div class="poscard"><div class="ph num">Your position · ' + esc(money(p.sizeUsd)) + " in · " + who + "</div>" +
+        (tLine ? '<div class="pos-times num">' + esc(tLine) + "</div>" : "");
       if (open) {
         h += '<div class="exitgrid"><div><div class="k">Stop line</div><div class="v num red">' + esc(price(p.stopLine)) + "</div></div>" +
           '<div><div class="k">Trail line</div><div class="v num green">' + esc(p.trailActive && p.trailLine ? price(p.trailLine) : "not armed") + "</div></div>" +
           '<div><div class="k">Timeout in</div><div class="v num">' + esc(dur(p.timeLeftS)) + "</div></div></div>";
       } else {
-        h += '<div class="small" style="margin-top:6px">' + esc((p.exitReason || "closed") + (p.pnlUsd != null ? " · " + (p.pnlUsd >= 0 ? "+" : "") + money(p.pnlUsd) : "")) + "</div>";
+        h += '<div class="small" style="margin-top:6px">' + esc(exitLabel(p.exitReason) + (p.pnlUsd != null ? " · " + signedMoney(p.pnlUsd) : "")) + "</div>";
       }
       h += "</div>";
     }
